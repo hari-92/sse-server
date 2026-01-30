@@ -5,7 +5,7 @@ A **Server-Sent Events (SSE)** server written in Go. It supports one-way real-ti
 ## Features
 
 - **SSE endpoint** — Long-lived client connections for real-time events
-- **Broadcast** — Send messages to all connected clients (JSON body or query params)
+- **Broadcast** — Send messages to all clients, or by **group** / client IDs (JSON body or query params)
 - **Status** — View connected client count and uptime
 - **Health check** — Endpoint to verify server is running
 - **Graceful shutdown** — Clean shutdown on SIGINT/SIGTERM
@@ -50,16 +50,21 @@ A **Server-Sent Events (SSE)** server written in Go. It supports one-way real-ti
 
 Clients connect to receive events. The server sends a `connected` event on success, then streams broadcast messages and keep-alive.
 
+**Query params:**
+
+- `groups` — Comma-separated group names. Client will receive only broadcasts targeting those groups (and “all”). Example: `?groups=room1,room2`
+
 **Example (curl):**
 
 ```bash
 curl -N http://localhost:8080/events
+curl -N "http://localhost:8080/events?groups=room1,room2"
 ```
 
 **Example (JavaScript):**
 
 ```javascript
-const es = new EventSource('http://localhost:8080/events');
+const es = new EventSource('http://localhost:8080/events?groups=room1');
 
 es.addEventListener('connected', (e) => {
   const data = JSON.parse(e.data);
@@ -74,21 +79,45 @@ es.onmessage = (e) => {
 
 ### 2. Broadcast — `POST /broadcast`
 
-Send a message to all connected clients.
+Send a message to all connected clients, or to specific **groups** or **client IDs**.
 
-**Query params:**
+**Query params (broadcast to all):**
 
 ```bash
 curl -X POST "http://localhost:8080/broadcast?message=hello"
 curl -X POST "http://localhost:8080/broadcast?event=notification&message=hello"
 ```
 
-**JSON body:**
+**JSON body (broadcast to all):**
 
 ```bash
 curl -X POST "http://localhost:8080/broadcast" \
   -H "Content-Type: application/json" \
   -d '{"message":"hello","event":"notification"}'
+```
+
+**JSON body with target (broadcast by group or client IDs):**
+
+- `target.all` — `true` = send to all (default when no target).
+- `target.groups` — send only to clients that joined these groups (e.g. `["room1","room2"]`).
+- `target.client_ids` — send only to these client IDs.
+- `target.exclude` — client IDs to exclude (works with `all` or `groups`).
+
+```bash
+# Send only to clients in group "room1"
+curl -X POST "http://localhost:8080/broadcast" \
+  -H "Content-Type: application/json" \
+  -d '{"message":"hello","target":{"groups":["room1"]}}'
+
+# Send to groups room1 and room2, excluding one client
+curl -X POST "http://localhost:8080/broadcast" \
+  -H "Content-Type: application/json" \
+  -d '{"message":"hello","target":{"groups":["room1","room2"],"exclude":["client-id-to-exclude"]}}'
+
+# Send to specific client IDs
+curl -X POST "http://localhost:8080/broadcast" \
+  -H "Content-Type: application/json" \
+  -d '{"message":"hello","target":{"client_ids":["id1","id2"]}}'
 ```
 
 **Response (202 Accepted):**

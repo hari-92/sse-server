@@ -22,8 +22,12 @@ func main() {
 	connectionManager := manager.NewConnectionManager()
 	defer connectionManager.Shutdown()
 
+	// Initialize broadcast manager (supports broadcast by group)
+	broadcastManager := manager.NewBroadcastManager(connectionManager, 4)
+	defer broadcastManager.Shutdown()
+
 	// Initialize SSE handler
-	sseHandler := handler.NewSSEHandler(connectionManager, cfg)
+	sseHandler := handler.NewSSEHandler(connectionManager, broadcastManager, cfg)
 
 	// Create router
 	mux := http.NewServeMux()

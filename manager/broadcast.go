@@ -29,7 +29,7 @@ type GroupManager struct {
 	groups sync.Map // map[string]*ClientGroup
 }
 
-// ClientGroup nhóm các client
+// ClientGroup holds clients belonging to a named group.
 type ClientGroup struct {
 	Name    string
 	Clients sync.Map // map[string]*Client
@@ -65,7 +65,7 @@ func NewBroadcastManager(cm *ConnectionManager, workerCount int) *BroadcastManag
 		connectionManager: cm,
 		groupManager:      NewGroupManager(),
 		stats:             &BroadcastStats{},
-		messageQueue:      make(chan *BroadcastMessage, 100000), // Buffer lớn
+		messageQueue:      make(chan *BroadcastMessage, 100000), // Large buffer
 		shutdown:          make(chan struct{}),
 		workerCount:       workerCount,
 	}
@@ -119,7 +119,7 @@ func (bm *BroadcastManager) broadcastWorker(workerID int) {
 }
 
 func (bm *BroadcastManager) processBroadcastMessage(msg *BroadcastMessage) bool {
-	// Format message thành SSE format
+	// Format message as SSE format
 	formattedMsg := bm.formatSSEMessage(msg)
 	if formattedMsg == nil {
 		return false
@@ -331,6 +331,20 @@ func (gm *GroupManager) GetGroups() []string {
 	})
 
 	return groups
+}
+
+// JoinClientToGroups adds a client to the given groups (e.g. from /events?groups=room1,room2).
+func (bm *BroadcastManager) JoinClientToGroups(client *Client, groupNames []string) {
+	for _, name := range groupNames {
+		if name != "" {
+			bm.groupManager.AddClientToGroup(name, client.ID, client)
+		}
+	}
+}
+
+// LeaveClientFromAllGroups removes a client from every group (call on disconnect).
+func (bm *BroadcastManager) LeaveClientFromAllGroups(clientID string) {
+	bm.groupManager.RemoveClientFromAllGroups(clientID)
 }
 
 func (bm *BroadcastManager) GetStats() BroadcastStats {

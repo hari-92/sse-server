@@ -15,12 +15,14 @@ import (
 
 type SSEHandler struct {
 	connectionManager *manager.ConnectionManager
+	broadcastManager  *manager.BroadcastManager
 	config            *config.Config
 }
 
-func NewSSEHandler(cm *manager.ConnectionManager, cfg *config.Config) *SSEHandler {
+func NewSSEHandler(cm *manager.ConnectionManager, bm *manager.BroadcastManager, cfg *config.Config) *SSEHandler {
 	return &SSEHandler{
 		connectionManager: cm,
+		broadcastManager:  bm,
 		config:            cfg,
 	}
 }
@@ -50,9 +52,26 @@ func (h *SSEHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Create client from pool
 	client := manager.NewClientFromPool(clientID, ip, userAgent)
 
+	// Parse groups from query: /events?groups=room1,room2
+	groupsParam := r.URL.Query().Get("groups")
+	var groups []string
+	if groupsParam != "" {
+		for _, g := range strings.Split(groupsParam, ",") {
+			if g = strings.TrimSpace(g); g != "" {
+				groups = append(groups, g)
+			}
+		}
+	}
+
 	// Register client
 	h.connectionManager.RegisterClient(client)
+	if h.broadcastManager != nil && len(groups) > 0 {
+		h.broadcastManager.JoinClientToGroups(client, groups)
+	}
 	defer func() {
+		if h.broadcastManager != nil {
+			h.broadcastManager.LeaveClientFromAllGroups(client.ID)
+		}
 		h.connectionManager.UnregisterClient(client)
 		manager.ReturnClientToPool(client)
 	}()
@@ -120,9 +139,10 @@ func (h *SSEHandler) BroadcastHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var payload struct {
-		Message string          `json:"message"`
-		Event   string          `json:"event"`
-		Data    json.RawMessage `json:"data"`
+		Message string                   `json:"message"`
+		Event   string                   `json:"event"`
+		Data    json.RawMessage          `json:"data"`
+		Target  *manager.BroadcastTarget `json:"target"`
 	}
 
 	contentType := r.Header.Get("Content-Type")
@@ -150,7 +170,33 @@ func (h *SSEHandler) BroadcastHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Broadcast to all connected clients
+	// Use BroadcastManager when available (supports target by groups/client_ids/all)
+	if h.broadcastManager != nil {
+		msg := &manager.BroadcastMessage{
+			Event:     payload.Event,
+			Data:      payload.Data,
+			Message:   payload.Message,
+			Target:    payload.Target,
+			Timestamp: time.Now(),
+		}
+		if msg.Target == nil {
+			msg.Target = &manager.BroadcastTarget{All: true}
+		} else if !msg.Target.All && len(msg.Target.Groups) == 0 && len(msg.Target.ClientIDs) == 0 {
+			msg.Target.All = true
+		}
+		if h.broadcastManager.Broadcast(msg) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"status":  "accepted",
+				"clients": h.connectionManager.GetClientCount(),
+			})
+			return
+		}
+		// Queue full, fallback to direct broadcast to all
+	}
+
+	// Default: broadcast to all connected clients (ConnectionManager)
 	h.connectionManager.Broadcast(eventMessage)
 
 	w.Header().Set("Content-Type", "application/json")
