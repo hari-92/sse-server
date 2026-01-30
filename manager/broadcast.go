@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// BroadcastMessage định nghĩa cấu trúc tin nhắn broadcast
 type BroadcastMessage struct {
 	Event     string           `json:"event"`
 	Data      json.RawMessage  `json:"data"`
@@ -19,7 +18,6 @@ type BroadcastMessage struct {
 	Timestamp time.Time        `json:"timestamp"`
 }
 
-// BroadcastTarget định nghĩa đối tượng nhận tin nhắn
 type BroadcastTarget struct {
 	ClientIDs []string `json:"client_ids,omitempty"`
 	Groups    []string `json:"groups,omitempty"`
@@ -27,7 +25,6 @@ type BroadcastTarget struct {
 	All       bool     `json:"all"`
 }
 
-// GroupManager quản lý nhóm clients
 type GroupManager struct {
 	groups sync.Map // map[string]*ClientGroup
 }
@@ -40,7 +37,6 @@ type ClientGroup struct {
 	Created time.Time
 }
 
-// BroadcastManager quản lý việc gửi broadcast message
 type BroadcastManager struct {
 	connectionManager *ConnectionManager
 	groupManager      *GroupManager
@@ -51,7 +47,6 @@ type BroadcastManager struct {
 	workersWg         sync.WaitGroup
 }
 
-// BroadcastStats thống kê broadcast
 type BroadcastStats struct {
 	TotalMessages   int64 `json:"total_messages"`
 	SuccessMessages int64 `json:"success_messages"`
@@ -61,12 +56,10 @@ type BroadcastStats struct {
 	ActiveWorkers   int32 `json:"active_workers"`
 }
 
-// NewGroupManager khởi tạo GroupManager
 func NewGroupManager() *GroupManager {
 	return &GroupManager{}
 }
 
-// NewBroadcastManager khởi tạo BroadcastManager
 func NewBroadcastManager(cm *ConnectionManager, workerCount int) *BroadcastManager {
 	bm := &BroadcastManager{
 		connectionManager: cm,
@@ -81,7 +74,6 @@ func NewBroadcastManager(cm *ConnectionManager, workerCount int) *BroadcastManag
 	return bm
 }
 
-// startWorkers khởi động worker xử lý broadcast
 func (bm *BroadcastManager) startWorkers() {
 	for i := 0; i < bm.workerCount; i++ {
 		bm.workersWg.Add(1)
@@ -90,7 +82,6 @@ func (bm *BroadcastManager) startWorkers() {
 	log.Printf("Started %d broadcast workers", bm.workerCount)
 }
 
-// broadcastWorker xử lý broadcast message
 func (bm *BroadcastManager) broadcastWorker(workerID int) {
 	defer bm.workersWg.Done()
 
@@ -127,7 +118,6 @@ func (bm *BroadcastManager) broadcastWorker(workerID int) {
 	}
 }
 
-// processBroadcastMessage xử lý một message broadcast
 func (bm *BroadcastManager) processBroadcastMessage(msg *BroadcastMessage) bool {
 	// Format message thành SSE format
 	formattedMsg := bm.formatSSEMessage(msg)
@@ -137,7 +127,6 @@ func (bm *BroadcastManager) processBroadcastMessage(msg *BroadcastMessage) bool 
 
 	var successCount int64
 
-	// Xác định target clients
 	if msg.Target != nil {
 		if msg.Target.All {
 			// Broadcast to all clients
@@ -157,7 +146,6 @@ func (bm *BroadcastManager) processBroadcastMessage(msg *BroadcastMessage) bool 
 	return successCount > 0
 }
 
-// formatSSEMessage format message thành SSE format
 func (bm *BroadcastManager) formatSSEMessage(msg *BroadcastMessage) []byte {
 	var formatted []byte
 
@@ -174,33 +162,28 @@ func (bm *BroadcastManager) formatSSEMessage(msg *BroadcastMessage) []byte {
 	return formatted
 }
 
-// broadcastToAll gửi message đến tất cả clients
+// broadcastToAll send message to all clients except those in exclude list
 func (bm *BroadcastManager) broadcastToAll(message []byte, exclude []string) int64 {
 	var successCount int64
 	excludeMap := make(map[string]bool)
 
-	// Tạo map exclude để lookup nhanh
 	for _, id := range exclude {
 		excludeMap[id] = true
 	}
 
-	// Dùng sync.Map.Range để lặp qua tất cả clients
 	bm.connectionManager.clients.Range(func(key, value interface{}) bool {
 		clientID := key.(string)
 		client := value.(*Client)
 
-		// Kiểm tra exclude
 		if _, excluded := excludeMap[clientID]; excluded {
 			return true
 		}
 
-		// Gửi message đến client
 		select {
 		case client.Messages <- message:
 			atomic.AddInt64(&successCount, 1)
 		default:
-			// Buffer đầy, bỏ qua client này
-			// Có thể log hoặc xử lý retry ở đây
+			// TODO: Handle buffer full case if needed
 		}
 
 		return true
@@ -209,7 +192,6 @@ func (bm *BroadcastManager) broadcastToAll(message []byte, exclude []string) int
 	return successCount
 }
 
-// broadcastToClients gửi message đến specific clients
 func (bm *BroadcastManager) broadcastToClients(clientIDs []string, message []byte) int64 {
 	var successCount int64
 
@@ -229,7 +211,7 @@ func (bm *BroadcastManager) broadcastToClients(clientIDs []string, message []byt
 	return successCount
 }
 
-// broadcastToGroups gửi message đến groups
+// broadcastToGroups send message to all clients in specified groups except those in exclude list
 func (bm *BroadcastManager) broadcastToGroups(groupNames []string, message []byte, exclude []string) int64 {
 	var totalSuccess int64
 	excludeMap := make(map[string]bool)
@@ -267,9 +249,7 @@ func (bm *BroadcastManager) broadcastToGroups(groupNames []string, message []byt
 	return totalSuccess
 }
 
-// Broadcast gửi message broadcast
 func (bm *BroadcastManager) Broadcast(msg *BroadcastMessage) bool {
-	// Set timestamp và ID nếu chưa có
 	if msg.Timestamp.IsZero() {
 		msg.Timestamp = time.Now()
 	}
@@ -277,18 +257,15 @@ func (bm *BroadcastManager) Broadcast(msg *BroadcastMessage) bool {
 		msg.ID = generateMessageID()
 	}
 
-	// Đưa vào queue xử lý
 	select {
 	case bm.messageQueue <- msg:
 		return true
 	default:
-		// Queue đầy, drop message
 		atomic.AddInt64(&bm.stats.DroppedMessages, 1)
 		return false
 	}
 }
 
-// CreateGroup tạo group mới
 func (gm *GroupManager) CreateGroup(name string) *ClientGroup {
 	group := &ClientGroup{
 		Name:    name,
@@ -300,11 +277,9 @@ func (gm *GroupManager) CreateGroup(name string) *ClientGroup {
 	return group
 }
 
-// AddClientToGroup thêm client vào group
 func (gm *GroupManager) AddClientToGroup(groupName, clientID string, client *Client) bool {
 	groupInterface, ok := gm.groups.Load(groupName)
 	if !ok {
-		// Tự động tạo group nếu chưa tồn tại
 		group := gm.CreateGroup(groupName)
 		group.Clients.Store(clientID, client)
 		return true
@@ -315,7 +290,6 @@ func (gm *GroupManager) AddClientToGroup(groupName, clientID string, client *Cli
 	return true
 }
 
-// RemoveClientFromGroup xóa client khỏi group
 func (gm *GroupManager) RemoveClientFromGroup(groupName, clientID string) bool {
 	if groupInterface, ok := gm.groups.Load(groupName); ok {
 		group := groupInterface.(*ClientGroup)
@@ -325,7 +299,6 @@ func (gm *GroupManager) RemoveClientFromGroup(groupName, clientID string) bool {
 	return false
 }
 
-// RemoveClientFromAllGroups xóa client khỏi tất cả groups
 func (gm *GroupManager) RemoveClientFromAllGroups(clientID string) {
 	gm.groups.Range(func(key, value interface{}) bool {
 		group := value.(*ClientGroup)
@@ -334,7 +307,6 @@ func (gm *GroupManager) RemoveClientFromAllGroups(clientID string) {
 	})
 }
 
-// GetGroupMembers lấy danh sách member trong group
 func (gm *GroupManager) GetGroupMembers(groupName string) []string {
 	var members []string
 
@@ -350,7 +322,6 @@ func (gm *GroupManager) GetGroupMembers(groupName string) []string {
 	return members
 }
 
-// GetGroups lấy danh sách tất cả groups
 func (gm *GroupManager) GetGroups() []string {
 	var groups []string
 
@@ -362,7 +333,6 @@ func (gm *GroupManager) GetGroups() []string {
 	return groups
 }
 
-// GetStats lấy broadcast statistics
 func (bm *BroadcastManager) GetStats() BroadcastStats {
 	return BroadcastStats{
 		TotalMessages:   atomic.LoadInt64(&bm.stats.TotalMessages),
@@ -374,7 +344,6 @@ func (bm *BroadcastManager) GetStats() BroadcastStats {
 	}
 }
 
-// Shutdown dừng BroadcastManager
 func (bm *BroadcastManager) Shutdown() {
 	close(bm.shutdown)
 	bm.workersWg.Wait()
@@ -388,7 +357,6 @@ func generateMessageID() string {
 
 var msgCounter int64
 
-// BroadcastWorkerPool quản lý pool của workers
 type BroadcastWorkerPool struct {
 	workers    []*broadcastWorker
 	jobQueue   chan *BroadcastMessage
@@ -405,7 +373,6 @@ type broadcastWorker struct {
 	bm         *BroadcastManager
 }
 
-// NewBroadcastWorkerPool tạo worker pool mới
 func NewBroadcastWorkerPool(bm *BroadcastManager, maxWorkers, maxQueue int) *BroadcastWorkerPool {
 	pool := &BroadcastWorkerPool{
 		workers:    make([]*broadcastWorker, maxWorkers),
@@ -438,12 +405,10 @@ func newBroadcastWorker(id int, workerPool chan chan *BroadcastMessage, bm *Broa
 func (w *broadcastWorker) start() {
 	go func() {
 		for {
-			// Register worker vào pool
 			w.workerPool <- w.jobChannel
 
 			select {
 			case job := <-w.jobChannel:
-				// Process job
 				w.bm.processBroadcastMessage(job)
 
 			case <-w.quit:
@@ -461,9 +426,7 @@ func (pool *BroadcastWorkerPool) dispatch() {
 	for {
 		select {
 		case job := <-pool.jobQueue:
-			// Lấy worker từ pool
 			jobChannel := <-pool.workerPool
-			// Gửi job đến worker
 			jobChannel <- job
 
 		case <-pool.quit:
@@ -477,7 +440,6 @@ func (pool *BroadcastWorkerPool) Submit(job *BroadcastMessage) bool {
 	case pool.jobQueue <- job:
 		return true
 	default:
-		// Queue đầy
 		return false
 	}
 }
